@@ -1,0 +1,14 @@
+version: 2
+
+# Only the workflow actions. The publish workflow itself picks up new versions
+# of Caddy, the Cloudflare module and the base images.
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      actions:
+        patterns: ["*"]

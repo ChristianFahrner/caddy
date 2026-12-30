@@ -1,6 +1,2 @@
-.git
-.github
-.image-digests
-.module-commit
-Dockerfile
-README.md
+# The build needs no files from this repository
+*
