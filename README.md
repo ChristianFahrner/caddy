@@ -35,6 +35,19 @@ volumes:
 
 `NET_BIND_SERVICE` is required: without it the container does not start.
 
+The token has no effect until your `Caddyfile` uses it. This example gets all
+certificates through the Cloudflare DNS challenge:
+
+```caddyfile
+{
+	acme_dns cloudflare {env.CF_API_TOKEN}
+}
+
+example.com {
+	respond "Hello"
+}
+```
+
 ## Moving from an image that ran as root
 
 Older images ran as root, so existing certificates belong to root. Stop Caddy
@@ -44,6 +57,10 @@ from `docker volume ls`:
 ```bash
 docker run --rm --user 0 -v caddy_data:/data -v caddy_config:/config --entrypoint chown ghcr.io/christianfahrner/caddy:alpine-cloudflare -R 1000:1000 /data /config
 ```
+
+If you mount host directories as `/data` and `/config` instead of named volumes,
+UID 1000 must be able to write to them as well. Change their owner on the host:
+`sudo chown -R 1000:1000 <data directory> <config directory>`.
 
 UID 1000 must also be able to read your Caddyfile and any files it serves. To
 postpone the move, set `user: "0:0"` in your compose file.
@@ -60,9 +77,13 @@ cosign verify --certificate-identity https://github.com/ChristianFahrner/caddy/.
 ## Updates
 
 A daily workflow looks for new versions of the official Caddy images and
-releases of the Cloudflare module. If there are any, it builds, tests, publishes
-and signs a new image without manual steps. `.build-inputs` records what the
-last published image was built from. A failed build is retried the next day.
+releases of the Cloudflare module. If there are any, it builds, tests, signs and
+publishes a new image without manual steps. `.build-inputs` records what the
+last published image was built from.
+
+Merging to `main` publishes only if the `Dockerfile`, `.dockerignore` or the
+publish workflow changed, or if a new version is available. To publish anyway,
+start the workflow by hand. The next daily run retries failed updates.
 
 Dependabot opens pull requests for the actions that the workflow uses.
 
