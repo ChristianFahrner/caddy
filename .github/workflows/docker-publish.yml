@@ -1,85 +1,52 @@
 name: Docker
 
 on:
-  workflow_dispatch:  # Allows manual trigger via GitHub UI
-  schedule:
-    - cron: '0 18 * * *'  # 18:00 UTC = 19:00 CET
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
 
-# Each job gets only the permissions it needs.
 permissions: {}
 
 concurrency:
-  group: docker-publish
-  cancel-in-progress: false
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 defaults:
   run:
-    shell: bash  # Runs with -eo pipefail, so failed lookups stop the workflow
+    shell: bash
 
 env:
   REGISTRY: ghcr.io
-  # github.repository as <account>/<repo>
   IMAGE_NAME: ${{ github.repository }}
 
 jobs:
-  check:
+  test:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     permissions:
       contents: read
-    outputs:
-      builder: ${{ steps.inputs.outputs.builder }}
-      runtime: ${{ steps.inputs.outputs.runtime }}
-      cloudflare: ${{ steps.inputs.outputs.cloudflare }}
-      changed: ${{ steps.inputs.outputs.changed }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - name: Compare build inputs with the last published build
-        id: inputs
-        run: |
-          image_ref() {
-            local digest
-            digest=$(docker buildx imagetools inspect "$1" --format '{{json .Manifest}}' | jq -r .digest)
-            if [[ ! "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
-              echo "::error::Could not resolve the digest of $1" >&2
-              return 1
-            fi
-            echo "caddy@$digest"
-          }
+      - name: Build image
+        run: docker build -t caddy:test .
 
-          builder=$(image_ref caddy:builder-alpine)
-          runtime=$(image_ref caddy:alpine)
-
-          # Latest stable release tag, which is what gets built
-          cloudflare=$(git ls-remote --tags --refs https://github.com/caddy-dns/cloudflare.git \
-            | sed -nE 's#^.*refs/tags/(v[0-9]+\.[0-9]+\.[0-9]+)$#\1#p' | sort -V | tail -n 1)
-          if [[ -z "$cloudflare" ]]; then
-            echo "::error::Could not find a release of the Cloudflare module"
-            exit 1
-          fi
-
-          printf '%s\n' "builder=$builder" "runtime=$runtime" "cloudflare=$cloudflare" > "$RUNNER_TEMP/build-inputs"
-          cat "$RUNNER_TEMP/build-inputs" | tee -a "$GITHUB_OUTPUT"
-
-          if [[ -f .build-inputs ]] && diff .build-inputs "$RUNNER_TEMP/build-inputs"; then
-            echo "Nothing changed. Skipping build."
-            echo "changed=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "Changes detected. Building."
-            echo "changed=true" >> "$GITHUB_OUTPUT"
-          fi
+      - name: Smoke test
+        run: ./test/smoke.sh caddy:test
 
   publish:
-    needs: check
-    if: needs.check.outputs.changed == 'true'
+    needs: test
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     permissions:
       contents: read
       packages: write
-      id-token: write  # Keyless signing with sigstore/fulcio
+      id-token: write  # Keyless signing with sigstore
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -88,8 +55,6 @@ jobs:
 
       - name: Install cosign
         uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
-        with:
-          cosign-release: 'v2.6.6'
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
@@ -109,52 +74,25 @@ jobs:
           tags: |
             type=raw,value=alpine-cloudflare
             type=ref,event=branch
-            type=ref,event=tag
             type=sha
 
+      # No shared cache, so other workflow runs cannot influence a release.
       - name: Build and push Docker image
         id: build-and-push
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           push: true
-          build-args: |
-            BUILDER_IMAGE=${{ needs.check.outputs.builder }}
-            RUNTIME_IMAGE=${{ needs.check.outputs.runtime }}
-            CLOUDFLARE_VERSION=${{ needs.check.outputs.cloudflare }}
+          provenance: mode=max
+          sbom: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
 
-      # Uses the identity token to get an ephemeral certificate from the
-      # sigstore community Fulcio instance.
+      # The signature belongs to the digest, so it covers every tag.
       - name: Sign the published Docker image
         env:
           TAGS: ${{ steps.meta.outputs.tags }}
           DIGEST: ${{ steps.build-and-push.outputs.digest }}
-        run: echo "${TAGS}" | xargs -I {} cosign sign --yes "{}@${DIGEST}"
-
-  # Runs only after the image is pushed and signed, so a failed build is
-  # retried on the next run.
-  record:
-    needs: [check, publish]
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Record published build inputs
-        env:
-          BUILDER: ${{ needs.check.outputs.builder }}
-          RUNTIME: ${{ needs.check.outputs.runtime }}
-          CLOUDFLARE: ${{ needs.check.outputs.cloudflare }}
         run: |
-          printf '%s\n' "builder=$BUILDER" "runtime=$RUNTIME" "cloudflare=$CLOUDFLARE" > .build-inputs
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add .build-inputs
-          git commit -m "Update build inputs [skip ci]"
-          git push
+          read -r tag <<< "$TAGS"
+          cosign sign --yes "${tag%:*}@${DIGEST}"

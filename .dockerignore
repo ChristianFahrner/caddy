@@ -1,5 +1,6 @@
-.git
-.github
-.build-inputs
-Dockerfile
-README.md
+# Only what the build needs
+*
+!go.mod
+!go.sum
+!main.go
+!test/vulncheck.sh
