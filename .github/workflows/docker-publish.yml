@@ -136,42 +136,56 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      - name: Set image name
+        id: image
+        run: echo "name=${REGISTRY}/${IMAGE_NAME,,}" >> "$GITHUB_OUTPUT"  # Must be lowercase
+
       - name: Extract Docker metadata
         id: meta
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
-          images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+          images: ${{ steps.image.outputs.name }}
           tags: |
             type=raw,value=alpine-cloudflare
             type=ref,event=branch
             type=sha
 
-      # No shared cache, so an update can never ship an old binary.
+      # Pushed without tags, so the live tags stay on the previous image until
+      # this one is signed. No shared cache, so an update can never ship an old
+      # binary.
       - name: Build and push Docker image
         id: build-and-push
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
-          push: true
+          outputs: type=image,push-by-digest=true,name-canonical=true,push=true
           build-args: |
             BUILDER_IMAGE=${{ needs.check.outputs.builder }}
             RUNTIME_IMAGE=${{ needs.check.outputs.runtime }}
             CLOUDFLARE_VERSION=${{ needs.check.outputs.cloudflare }}
           provenance: mode=max
           sbom: true
-          tags: ${{ steps.meta.outputs.tags }}
+          tags: ${{ steps.image.outputs.name }}
           labels: ${{ steps.meta.outputs.labels }}
 
       # The signature belongs to the digest, so it covers every tag.
-      - name: Sign the published Docker image
+      - name: Sign the image
         env:
-          TAGS: ${{ steps.meta.outputs.tags }}
-          DIGEST: ${{ steps.build-and-push.outputs.digest }}
-        run: |
-          read -r tag <<< "$TAGS"
-          cosign sign --yes "${tag%:*}@${DIGEST}"
+          IMAGE: ${{ steps.image.outputs.name }}@${{ steps.build-and-push.outputs.digest }}
+        run: cosign sign --yes "$IMAGE"
 
-  # Runs only after the image is pushed and signed, so a failed build is
+      - name: Tag the signed image
+        env:
+          IMAGE: ${{ steps.image.outputs.name }}@${{ steps.build-and-push.outputs.digest }}
+          TAGS: ${{ steps.meta.outputs.tags }}
+        run: |
+          args=()
+          while read -r tag; do
+            args+=(--tag "$tag")
+          done <<< "$TAGS"
+          docker buildx imagetools create "${args[@]}" "$IMAGE"
+
+  # Runs only after the image is signed and tagged, so a failed update is
   # retried on the next run.
   record:
     needs: [check, publish]
