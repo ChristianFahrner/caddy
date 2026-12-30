@@ -1,34 +1,14 @@
 version: 2
 
-# The cooldown gives the community time to spot a compromised release.
-# Dependabot security updates ignore it.
+# Only the workflow actions. The publish workflow itself picks up new versions
+# of Caddy, the Cloudflare module and the base images.
 updates:
-  - package-ecosystem: gomod
-    directory: /
-    schedule:
-      interval: daily
-    cooldown:
-      default-days: 3
-    groups:
-      go:
-        patterns: ["*"]
-
-  - package-ecosystem: docker
-    directory: /
-    schedule:
-      interval: daily
-    cooldown:
-      default-days: 3
-    groups:
-      docker:
-        patterns: ["*"]
-
   - package-ecosystem: github-actions
     directory: /
     schedule:
       interval: weekly
     cooldown:
-      default-days: 3
+      default-days: 7
     groups:
       actions:
         patterns: ["*"]

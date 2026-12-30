@@ -59,22 +59,15 @@ cosign verify --certificate-identity https://github.com/ChristianFahrner/caddy/.
 
 ## Updates
 
-Every version is pinned: Caddy and the module in `go.mod`, base images in the
-`Dockerfile`, and actions in the workflows. Dependabot opens pull requests for
-new versions. Merging one to `main` publishes a new image.
+A daily workflow looks for new versions of the official Caddy images and
+releases of the Cloudflare module. If there are any, it builds, tests, publishes
+and signs a new image without manual steps. `.build-inputs` records what the
+last published image was built from. A failed build is retried the next day.
 
-A daily scan lists known vulnerabilities in the Go code. It fails only when a
-fixed version is available. Dependabot updates the dependencies of Caddy itself
-only if security updates are enabled in the repository settings.
+Dependabot opens pull requests for the actions that the workflow uses.
 
 ## Testing locally
 
-This needs Docker with BuildKit (`docker buildx`).
-
 ```bash
-docker build -t caddy:test . && ./test/smoke.sh caddy:test
-```
-
-```bash
-docker build --no-cache --progress plain --target vulncheck .
+docker build --pull --no-cache -t caddy:test . && ./test/smoke.sh caddy:test
 ```
