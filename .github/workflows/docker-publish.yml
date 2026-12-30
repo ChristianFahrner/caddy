@@ -33,6 +33,7 @@ jobs:
       builder: ${{ steps.inputs.outputs.builder }}
       runtime: ${{ steps.inputs.outputs.runtime }}
       cloudflare: ${{ steps.inputs.outputs.cloudflare }}
+      source: ${{ steps.inputs.outputs.source }}
       build: ${{ steps.inputs.outputs.build }}
     steps:
       - name: Checkout repository
@@ -42,6 +43,9 @@ jobs:
 
       - name: Compare build inputs with the last published build
         id: inputs
+        env:
+          # Also covers repository changes whose build failed after the merge
+          SOURCE: ${{ hashFiles('Dockerfile', '.dockerignore', '.github/workflows/docker-publish.yml') }}
         run: |
           image_ref() {
             local digest
@@ -64,7 +68,7 @@ jobs:
             exit 1
           fi
 
-          printf '%s\n' "builder=$builder" "runtime=$runtime" "cloudflare=$cloudflare" > "$RUNNER_TEMP/build-inputs"
+          printf '%s\n' "builder=$builder" "runtime=$runtime" "cloudflare=$cloudflare" "source=$SOURCE" > "$RUNNER_TEMP/build-inputs"
           cat "$RUNNER_TEMP/build-inputs" | tee -a "$GITHUB_OUTPUT"
 
           # Only scheduled runs skip the build. Any other run means that the
@@ -186,8 +190,9 @@ jobs:
           BUILDER: ${{ needs.check.outputs.builder }}
           RUNTIME: ${{ needs.check.outputs.runtime }}
           CLOUDFLARE: ${{ needs.check.outputs.cloudflare }}
+          SOURCE: ${{ needs.check.outputs.source }}
         run: |
-          printf '%s\n' "builder=$BUILDER" "runtime=$RUNTIME" "cloudflare=$CLOUDFLARE" > .build-inputs
+          printf '%s\n' "builder=$BUILDER" "runtime=$RUNTIME" "cloudflare=$CLOUDFLARE" "source=$SOURCE" > .build-inputs
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git add .build-inputs
